@@ -57,8 +57,8 @@ android {
         applicationId = "com.popovicialinc.gama"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.4"
+        versionCode = 14
+        versionName = "1.4.1"
 
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

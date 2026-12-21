@@ -1,0 +1,4 @@
+GAMA v1.4.1
+
+- Fixed Tasker renderer automation when GAMA starts without an immediately ready Shizuku backend.
+- Added bounded retries for transient backend and renderer-switch failures.

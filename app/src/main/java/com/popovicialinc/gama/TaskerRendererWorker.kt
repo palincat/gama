@@ -1,8 +1,10 @@
 package com.popovicialinc.gama
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.delay
 
 /** Executes Tasker renderer changes outside BroadcastReceiver's ANR deadline. */
 class TaskerRendererWorker(
@@ -14,6 +16,9 @@ class TaskerRendererWorker(
         const val WORK_NAME = "gama_tasker_renderer"
         const val INPUT_RENDERER = "renderer"
         const val INPUT_AGGRESSIVE = "aggressive"
+        private const val BACKEND_WAIT_MS = 15_000L
+        private const val BACKEND_POLL_MS = 500L
+        private const val MAX_ATTEMPTS = 5
     }
 
     override suspend fun doWork(): Result {
@@ -25,9 +30,22 @@ class TaskerRendererWorker(
         val aggressive = inputData.getBoolean(INPUT_AGGRESSIVE, false)
         val excludedApps = prefs.getStringSet("excluded_apps", emptySet()) ?: emptySet()
 
-        if (!ShizukuHelper.isBackendReady()) {
-            RendererActionHistory.record(prefs, "Tasker", target, false, "No privileged backend is available.")
-            return Result.failure()
+        // A Tasker broadcast can cold-start GAMA without ever creating the
+        // activity that normally observes Shizuku's binder. On Android builds
+        // where the binder arrives shortly after process startup, an immediate
+        // one-shot check would discard an otherwise valid automation request.
+        if (!waitForBackend()) {
+            val isLastAttempt = runAttemptCount >= MAX_ATTEMPTS - 1
+            if (isLastAttempt) {
+                RendererActionHistory.record(
+                    prefs,
+                    "Tasker",
+                    target,
+                    false,
+                    "No privileged backend became ready after Tasker requested the switch."
+                )
+            }
+            return if (isLastAttempt) Result.failure() else Result.retry()
         }
 
         val result = RendererController.switch(
@@ -40,10 +58,27 @@ class TaskerRendererWorker(
             )
         )
         if (!result.verified) {
-            RendererActionHistory.record(prefs, "Tasker", target, false, "The renderer property could not be verified.")
-            return Result.failure()
+            val isLastAttempt = runAttemptCount >= MAX_ATTEMPTS - 1
+            if (isLastAttempt) {
+                RendererActionHistory.record(prefs, "Tasker", target, false, result.message)
+            }
+            return if (isLastAttempt) Result.failure() else Result.retry()
         }
 
         return Result.success()
+    }
+
+    private suspend fun waitForBackend(): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + BACKEND_WAIT_MS
+        while (true) {
+            if (ShizukuHelper.isBackendReady()) {
+                // Shizuku can report a live binder just before its process
+                // spawner is accepting shell requests. Let it settle briefly.
+                delay(BACKEND_POLL_MS)
+                if (ShizukuHelper.isBackendReady()) return true
+            }
+            if (SystemClock.elapsedRealtime() >= deadline) return false
+            delay(BACKEND_POLL_MS)
+        }
     }
 }
